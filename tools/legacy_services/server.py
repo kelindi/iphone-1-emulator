@@ -1,9 +1,16 @@
-"""Loopback-only HTTP harness for the original Weather demo protocol."""
+"""Loopback-only original Weather XML harness, with optional real forecasts."""
 import argparse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlsplit
 
-from .weather import DATASET, MAX_REQUEST_BYTES, RequestError, respond
+from web.weather_backend.nws import NWS
+from web.weather_backend.weather import DATASET, MAX_REQUEST_BYTES, ForecastUnavailable, RequestError, respond
+
+
+class WeatherServer(HTTPServer):
+    def __init__(self, address, provider=None):
+        self.forecast_provider = provider
+        super().__init__(address, Handler)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -21,7 +28,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("X-IPhone-Demo", DATASET)
+        if self.server.forecast_provider is None:
+            self.send_header("X-IPhone-Demo", DATASET)
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
@@ -31,9 +39,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             path = urlsplit(self.path).path
         except ValueError:
-            return self._reply(400, b"Malformed demo URL\n")
+            return self._reply(400, b"Malformed Weather URL\n")
         if path != "/dgw":
-            return self._reply(404, b"Unknown demo endpoint\n")
+            return self._reply(404, b"Unknown Weather endpoint\n")
         lengths = self.headers.get_all("Content-Length", [])
         if self.headers.get("Transfer-Encoding") is not None or len(lengths) != 1:
             return self._reply(400, b"Expected one Content-Length\n")
@@ -44,24 +52,29 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError()
             length = int(lengths[0])
             if not 0 < length <= MAX_REQUEST_BYTES:
-                return self._reply(413, b"Demo request size limit\n")
+                return self._reply(413, b"Weather request size limit\n")
             body = self.rfile.read(length)
             if len(body) != length:
                 raise RequestError("Incomplete request")
-            response = respond(body)
+            response = respond(body, provider=self.server.forecast_provider)
         except (RequestError, ValueError):
-            return self._reply(400, b"Malformed or unsupported demo request\n")
+            return self._reply(400, b"Malformed or unsupported Weather request\n")
+        except ForecastUnavailable:
+            return self._reply(503, b"NWS forecast unavailable\n")
         except TimeoutError:
-            return self._reply(408, b"Incomplete demo request\n")
+            return self._reply(408, b"Incomplete Weather request\n")
         self._reply(200, response, "text/xml; charset=utf-8")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8180)
+    parser.add_argument("--provider", choices=("demo", "nws"), default="demo")
     args = parser.parse_args()
-    with HTTPServer(("127.0.0.1", args.port), Handler) as server:
-        print("Weather DEMO fixture: http://127.0.0.1:%d/dgw (guest not connected)" % server.server_port, flush=True)
+    provider = NWS() if args.provider == "nws" else None
+    with WeatherServer(("127.0.0.1", args.port), provider) as server:
+        print("Weather %s: http://127.0.0.1:%d/dgw (guest not connected)"
+              % (args.provider, server.server_port), flush=True)
         server.serve_forever()
 
 

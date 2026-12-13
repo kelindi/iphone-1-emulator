@@ -1,5 +1,8 @@
 #include "weather_request.h"
 #include "weather.h"
+#ifdef OWN_WEATHER_LIVE
+#include "weather_mailbox.h"
+#endif
 struct parser {const unsigned char *s;unsigned n,p;};
 struct attributes {char id[257],type[257],api[257],apiver[257],version[257],encoding[257];unsigned count;};
 static int same(const char*a,const char*b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
@@ -66,5 +69,10 @@ int own_weather_request(const unsigned char*body,unsigned bytes,unsigned char*ou
  }
  if(!close(&p,"query")||!close(&p,"request"))return 0;
  spaces(&p);if(p.p!=p.n)return 0;
- return search?own_weather_search(texts[0],output,capacity,length):own_weather_forecast(ids,count,output,capacity,length);
+ if(search)return own_weather_search(texts[0],output,capacity,length);
+#ifdef OWN_WEATHER_LIVE
+ return own_weather_live(ids,count,output,capacity,length);
+#else
+ return own_weather_forecast(ids,count,output,capacity,length);
+#endif
 }

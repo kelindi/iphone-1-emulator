@@ -20,7 +20,11 @@ static int response(const unsigned *cities,unsigned count,int search,unsigned ch
  if(!length)return 0;
  *length=0;if(!output)return 0;
  struct writer w={output,capacity,0,1};
+#ifdef OWN_WEATHER_LIVE
+ append(&w,"<?xml version='1.0' encoding='utf-8'?>\n<response><result id=\"");
+#else
  append(&w,"<?xml version='1.0' encoding='utf-8'?>\n<response demo=\"true\" dataset=\"original-iphone-weather-demo-v1\"><result id=\"");
+#endif
  append(&w,search?"3":"30");append(&w,"\"><list>");
  for(unsigned i=0;i<count;i++)append(&w,search?location[cities[i]]:forecast[cities[i]]);
  append(&w,"</list></result></response>");
@@ -49,7 +53,11 @@ int own_weather_search(const char *phrase,unsigned char *output,unsigned capacit
  unsigned cities[2],count=0;
  for(unsigned j=0;j<2;j++){
   char id[OWN_WEATHER_MAX_TEXT+1];unsigned k=0;while(identifiers[j][k]){id[k]=lower(identifiers[j][k]);k++;}id[k]=0;
-  if(contains(names[j],normalized)||equal(id,normalized))cities[count++]=j;
+  if(contains(names[j],normalized)||equal(id,normalized)
+#ifdef OWN_WEATHER_LIVE
+     ||equal(j?"10007":"95014",normalized)
+#endif
+    )cities[count++]=j;
  }
  return response(cities,count,1,output,capacity,length);
 }

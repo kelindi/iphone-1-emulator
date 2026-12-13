@@ -119,6 +119,7 @@ async function start(recovery = null) {
       if (message.total > 0) setProgress(Math.min(99, Math.floor(message.received / message.total * 100)));
     }
     else if (message.type === 'ready') {
+      $('weather-source').hidden = !message.liveWeather;
       setProgress(100);
       ready = true; paused = false; lastInput = performance.now();
       $('boot-loader').hidden = true;

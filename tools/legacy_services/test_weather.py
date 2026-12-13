@@ -1,13 +1,12 @@
 """Backend contract checks, not original guest-parser acceptance."""
 import http.client
-from http.server import HTTPServer
 from pathlib import Path
 import threading
 import unittest
 from xml.etree import ElementTree as ET
 
-from tools.legacy_services.server import Handler
-from tools.legacy_services.weather import MAX_REQUEST_BYTES, RequestError, respond
+from tools.legacy_services.server import WeatherServer
+from web.weather_backend.weather import MAX_REQUEST_BYTES, RequestError, respond
 
 FIXTURES = Path(__file__).with_name("fixtures")
 FORECAST = (FIXTURES / "forecast-request.xml").read_bytes()
@@ -91,7 +90,7 @@ class WeatherContract(unittest.TestCase):
 class WeatherHTTP(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = HTTPServer(("127.0.0.1", 0), Handler)
+        cls.server = WeatherServer(("127.0.0.1", 0))
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
 

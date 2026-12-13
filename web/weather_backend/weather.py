@@ -1,8 +1,4 @@
-"""Deterministic Weather gateway fixture; not connected to the guest yet.
-
-The original request/response contract is documented in
-tools/legacy_services/fixtures/weather-demo-backend/. No live weather provider is contacted.
-"""
+"""Original Weather XML protocol with an offline fixture by default."""
 from dataclasses import dataclass
 from xml.etree import ElementTree as ET
 
@@ -32,6 +28,21 @@ BY_ID = {city.identifier: city for city in CITIES}
 
 class RequestError(ValueError):
     """Malformed or unsupported request to this bounded demo."""
+
+
+class ForecastUnavailable(Exception):
+    """The configured provider did not supply a usable forecast."""
+
+
+@dataclass(frozen=True)
+class LegacyForecast:
+    temperature: int
+    code: int
+    minute: int
+    sunrise: int
+    sunset: int
+    days: tuple
+    valid_at: str
 
 
 def _text(element):
@@ -70,16 +81,19 @@ def _query(body):
     return query
 
 
-def _forecast(item, city):
+def _forecast(item, city, forecast=None):
     ET.SubElement(item, "location", id=city.identifier, city=city.name)
-    # A declared demo convention: minutes since midnight, with noon between
-    # 06:00 and18:00. The original isDay consumer compares integers directly;
-    # this is not a claim about the historical server's time units.
-    ET.SubElement(item, "astronomy", sunrise="360", sunset="1080",
+    if forecast is None:
+        forecast = LegacyForecast(city.temperature, 32, 720, 360, 1080,
+                                  tuple((high, low, 32) for high, low in city.forecast), "")
+    ET.SubElement(item, "astronomy", sunrise=str(forecast.sunrise), sunset=str(forecast.sunset),
                   moonfacevisible="0", moonphase="0")
-    ET.SubElement(item, "condition", time="720", temp=str(city.temperature), code="32")
-    for high, low in city.forecast:
-        ET.SubElement(item, "forecast", high=str(high), low=str(low), code="32")
+    condition = ET.SubElement(item, "condition", time=str(forecast.minute),
+                              temp=str(forecast.temperature), code=str(forecast.code))
+    if forecast.valid_at:
+        condition.set("validAt", forecast.valid_at)
+    for high, low, code in forecast.days:
+        ET.SubElement(item, "forecast", high=str(high), low=str(low), code=str(code))
 
 
 def _location(item, city):
@@ -89,12 +103,11 @@ def _location(item, city):
         ET.SubElement(item, tag).text = value
 
 
-def respond(body):
+def respond(body, *, provider=None):
     """Return XML bytes for the two supported original-app request shapes.
 
-    Unknown cities/searches produce an empty list rather than invented data.
-    Dataset metadata is explicit; the eventual product must visibly label demo
-    mode before routing guest traffic here. Headers/XML alone are not that UI.
+    Unknown cities/searches produce an empty list. Provider failures never
+    fall back to the fake demo temperatures.
     """
     query = _query(body)
     kind = query.get("type")
@@ -110,7 +123,6 @@ def respond(body):
         if any(not identifier or len(identifier) > 128 for identifier in requested):
             raise RequestError("City identifier bounds")
         cities = [BY_ID[identifier] for identifier in requested if identifier in BY_ID]
-        fill = _forecast
     elif kind == "getlocationid":
         if query.get("id") != "3" or [node.tag for node in query] != ["phrase"]:
             raise RequestError("Unsupported search shape")
@@ -118,13 +130,20 @@ def respond(body):
         if not 0 < len(phrase) <= 128:
             raise RequestError("Search phrase bounds")
         cities = [city for city in CITIES if phrase in city.name.casefold()
-                  or phrase == city.identifier.casefold()]
-        fill = _location
+                  or phrase == city.identifier.casefold()
+                  or (provider is not None and provider.matches_zip(city, phrase))]
     else:
         raise RequestError("Unsupported query")
-    root = ET.Element("response", demo="true", dataset=DATASET)
+    metadata = {"demo": "true", "dataset": DATASET} if provider is None else {
+        "demo": "false", "source": provider.source, "basis": "hourly forecast",
+    }
+    root = ET.Element("response", metadata)
     result = ET.SubElement(root, "result", id=query.get("id"))
     items = ET.SubElement(result, "list")
     for city in cities:
-        fill(ET.SubElement(items, "item"), city)
+        item = ET.SubElement(items, "item")
+        if kind == "getlocationid":
+            _location(item, city)
+        else:
+            _forecast(item, city, provider.forecast(city) if provider else None)
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
