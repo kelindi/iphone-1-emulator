@@ -2,11 +2,13 @@
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPConnection
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import threading
 import unittest
 from xml.etree import ElementTree as ET
 
 from tools.legacy_services.nws import NWS
+from tools.legacy_services.browser import BrowserWeatherServer
 from tools.legacy_services.server import WeatherServer
 from tools.legacy_services.weather import CITIES, ForecastUnavailable, respond
 
@@ -55,6 +57,51 @@ class NWSContract(unittest.TestCase):
     def setUp(self):
         self.upstream = MockNWS()
         self.provider = NWS(get_json=self.upstream.get, now=lambda: self.upstream.now)
+
+    def test_browser_only_accepts_local_city_selectors_and_never_serves_demo_weather(self):
+        with TemporaryDirectory() as directory:
+            image = Path(directory) / "phone.img"
+            image.write_bytes(b"guest image")
+            with BrowserWeatherServer(0, image, self.provider) as server:
+                running = threading.Thread(target=server.serve_forever)
+                running.start()
+                connection = HTTPConnection("127.0.0.1", server.server_port, timeout=2)
+                self.addCleanup(running.join)
+                origin = f"http://127.0.0.1:{server.server_port}"
+                headers = {"Origin": origin, "X-Weather-Bridge": "1"}
+                try:
+                    connection.request("GET", "/manifest.json")
+                    manifest = connection.getresponse()
+                    self.assertEqual(manifest.status, 200)
+                    self.assertIn(b'"liveWeather": true', manifest.read())
+                    for path, body, extra, expected in (
+                        ("/local-weather", b"4", {"Origin": "https://other.example"}, 403),
+                        ("/local-weather", b"4", {"Host": "other.example"}, 403),
+                        ("/local-weather", b"0", {}, 400),
+                        ("/local-weather", FORECAST, {}, 400),
+                        ("/dgw", b"1", {}, 404),
+                    ):
+                        connection.request("POST", path, body, {**headers, **extra})
+                        response = connection.getresponse()
+                        self.assertEqual(response.status, expected)
+                        response.read()
+                    self.assertEqual(self.upstream.paths, [])
+                    connection.request("POST", "/local-weather", b"4", headers)
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 200)
+                    root = ET.fromstring(response.read())
+                    self.assertEqual(root.get("demo"), "false")
+                    self.assertEqual([item.get("city") for item in root.findall(".//location")],
+                                     ["New York", "Cupertino"])
+                    self.upstream.now += timedelta(minutes=6)
+                    self.upstream.failure = True
+                    connection.request("POST", "/local-weather", b"1", headers)
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 503)
+                    self.assertEqual(response.read(), b"")
+                finally:
+                    connection.close()
+                    server.shutdown()
 
     def test_original_forecast_envelope_carries_real_value_fields(self):
         root = ET.fromstring(respond(FORECAST, provider=self.provider))

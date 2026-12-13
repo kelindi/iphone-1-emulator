@@ -26,6 +26,21 @@ IMPORT(int,close,(int)); IMPORT(int,usleep,(u32)); IMPORT(int *,__error,(void));
 IMPORT(void,_exit,(int));
 #include "weather_http.h"
 #include "dns_packet.h"
+#ifdef OWN_WEATHER_LIVE
+#include "weather_mailbox.h"
+struct clock_timeval { int seconds, micros; };
+IMPORT(int,settimeofday,(const struct clock_timeval *, const void *));
+void own_weather_wait(void) { api_usleep(100000); }
+void own_weather_set_clock(unsigned seconds) {
+ struct clock_timeval time={(int)seconds,0};
+ api_settimeofday(&time,0);
+}
+#define WEATHER_CLOCK_START() own_weather_clock_start()
+#define WEATHER_CLOCK_POLL() own_weather_clock_poll()
+#else
+#define WEATHER_CLOCK_START() ((void)0)
+#define WEATHER_CLOCK_POLL() ((void)0)
+#endif
 #ifndef OWN_HTTP_DIAGNOSTICS
 #define OWN_HTTP_DIAGNOSTICS 0
 #endif
@@ -110,7 +125,8 @@ static int run(void){int server=-1,dns=-1,result=70;struct address a={16,2,{0,80
  struct address da={16,2,{0,53},{127,0,0,1},{0}};r=api_bind(dns,&da,sizeof da);number("bind_dns",r,r<0?err():0);if(r<0)goto done;
  struct address dactual={0};n=sizeof dactual;r=api_getsockname(dns,&dactual,&n);if(r<0||n!=16||!equal(&dactual,&da,8))goto done;
  logline("DEMO_DNS_LISTENING_V1\n");
- unsigned served=0;while(OWN_SERVER_KEEP_RUNNING()){struct pollitem p[2]={{server,1,0},{dns,1,0}};r=api_poll(p,2,1000);if(r<0&&err()==4)continue;if(r<0){number("listener_poll_error",r,err());goto done;}if(r==0)continue;if((p[0].revents|p[1].revents)&0x38){number("listener_poll_events",p[0].revents,p[1].revents);goto done;}
+ WEATHER_CLOCK_START();
+ unsigned served=0;while(OWN_SERVER_KEEP_RUNNING()){WEATHER_CLOCK_POLL();struct pollitem p[2]={{server,1,0},{dns,1,0}};r=api_poll(p,2,1000);if(r<0&&err()==4)continue;if(r<0){number("listener_poll_error",r,err());goto done;}if(r==0)continue;if((p[0].revents|p[1].revents)&0x38){number("listener_poll_events",p[0].revents,p[1].revents);goto done;}
  /* Both ready descriptors are serviced once. HTTP processing remains bounded
   * by its existing finite read/write/wait budgets; DNS never drains forever. */
  if(p[1].revents&1)serve_dns(dns);

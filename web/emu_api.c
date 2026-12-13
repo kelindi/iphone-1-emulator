@@ -2,6 +2,7 @@
 #include "bringup_os1.h"
 #include "snapshot.h"
 #include "devicetree.h"
+#include "../tools/legacy_services/guest_http/weather_mailbox.h"
 #ifdef S5LBOX_WASM_JIT
 #include "jit-runtime.h"
 #endif
@@ -45,6 +46,73 @@ static uint64_t button_down_ticks[S5L_BUTTON_COUNT];
 static uint8_t *saved_snapshot;
 static size_t saved_snapshot_size;
 static snapshot_capture_t *snapshot_capture;
+static size_t weather_offset = SIZE_MAX;
+static size_t weather_clock_offset = SIZE_MAX;
+static unsigned weather_sequence, weather_cities;
+
+static struct weather_mailbox *weather_page(size_t offset) {
+    if (!machine_ready || !machine.ram || offset > machine.ram_size ||
+        machine.ram_size - offset < WEATHER_PAGE)
+        return NULL;
+    struct weather_mailbox *page = (void *)(machine.ram + offset);
+    return page->magic[0] == WEATHER_MAGIC_0 && page->magic[1] == WEATHER_MAGIC_1 &&
+           page->magic[2] == WEATHER_MAGIC_2 && page->magic[3] == WEATHER_MAGIC_3 ? page : NULL;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int emu_weather_seed_clock(double seconds) {
+    if (!(seconds >= PCF50635_MIN_TIME && seconds <= INT32_MAX)) return 0;
+    for (size_t offset = 0; offset < machine.ram_size; offset += WEATHER_PAGE) {
+        struct weather_mailbox *page = weather_page(offset);
+        if (!page || page->state != WEATHER_CLOCK_WAITING) continue;
+        page->size = (unsigned)seconds;
+        page->state = WEATHER_CLOCK_READY;
+        weather_clock_offset = offset;
+        return 1;
+    }
+    return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int emu_weather_clock_done(void) {
+    struct weather_mailbox *page = weather_page(weather_clock_offset);
+    return !page || page->state != WEATHER_CLOCK_READY;
+}
+
+/* This is not a guest socket or an arbitrary memory API. The worker only
+ * sees a finite city selector and can reply to the outstanding Weather page. */
+EMSCRIPTEN_KEEPALIVE
+unsigned emu_weather_request(void) {
+    if (!machine_ready) return 0;
+    for (size_t offset = 0; offset < machine.ram_size; offset += WEATHER_PAGE) {
+        struct weather_mailbox *page = weather_page(offset);
+        if (!page || page->state != WEATHER_REQUESTED || !page->sequence ||
+            page->cities < WEATHER_CUPERTINO || page->cities > WEATHER_BOTH_REVERSED)
+            continue;
+        weather_offset = offset;
+        weather_sequence = page->sequence;
+        weather_cities = page->cities;
+        page->state = WEATHER_PENDING;
+        return page->cities;
+    }
+    return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+void emu_weather_reply(const uint8_t *xml, size_t len) {
+    struct weather_mailbox *page = weather_page(weather_offset);
+    weather_offset = SIZE_MAX;
+    if (!page || page->state != WEATHER_PENDING || page->sequence != weather_sequence ||
+        page->cities != weather_cities)
+        return;
+    if (!xml || !len || len > sizeof(page->xml)) {
+        page->state = WEATHER_FAILED;
+        return;
+    }
+    memcpy(page->xml, xml, len);
+    page->size = (unsigned)len;
+    page->state = WEATHER_READY;
+}
 
 EMSCRIPTEN_KEEPALIVE int emu_release_inputs(void);
 
@@ -250,6 +318,8 @@ int emu_init(const uint8_t *kernel, size_t kernel_size,
     s5l_os1_result_t result;
 
     set_error("");
+    weather_offset = SIZE_MAX;
+    weather_clock_offset = SIZE_MAX;
     release_machine();
     serial_read_pos = serial_write_pos = 0u;
     last_status = ARM_OK;
@@ -324,6 +394,8 @@ int emu_load_snapshot(const uint8_t *buf, size_t len) {
         set_error(snapshot_strerror(status));
         return -3;
     }
+    weather_offset = SIZE_MAX;
+    weather_clock_offset = SIZE_MAX;
     browser_clock_compatible = browser_guest_clock_compatible();
     browser_wait_until_ms = 0;
     reset_host_inputs();

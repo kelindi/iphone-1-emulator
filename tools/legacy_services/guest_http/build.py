@@ -28,13 +28,24 @@ def sha(path):
 
 def build(output, clang, linker, library, diagnostic=False, *, sources=None,
           expected_imports=None, name="iphone1-local-http", headers=None,
-          youtube_demo=False):
+          youtube_demo=False, weather_live=False):
     # Other independently authored ARMv6 tools can reuse the exact same ABI
     # machinery while declaring their own finite original-library import set.
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", name):
         raise ValueError("invalid own executable name")
     if (sources is None) != (expected_imports is None):
         raise ValueError("custom sources and expected imports must be supplied together")
+    if weather_live:
+        if sources is not None or diagnostic or youtube_demo:
+            raise ValueError("live Weather uses its own quiet, Weather-only gateway")
+        name = "iphone1-weather-http"
+        sources = [SOURCE / (name + ".c") for name in (
+            "weather_server", "weather_http", "weather_request", "weather",
+            "weather_live", "weather_support", "dns_packet", "http", "stocks",
+            "youtube_auth", "youtube_catalog", "standalone_runtime")]
+        headers = sorted(SOURCE.glob("*.h"))
+        from macho_audit import EXPECTED_IMPORTS
+        expected_imports = EXPECTED_IMPORTS | {"_recvfrom", "_sendto", "_settimeofday"}
     sources = [SOURCE / "server.c", SOURCE / "http.c", SOURCE / "standalone_runtime.c"] if sources is None else [Path(p).resolve() for p in sources]
     headers = [SOURCE / "http.h"] if headers is None and expected_imports is None else list(headers or [])
     if not sources or len(sources) > 16 or len({p.stem for p in sources}) != len(sources):
@@ -45,7 +56,8 @@ def build(output, clang, linker, library, diagnostic=False, *, sources=None,
     source_pins = {source_key(p): sha(p) for p in pin_paths}
     output.mkdir(parents=True, exist_ok=False)
     report = {"passed": False, "programName": name, "diagnosticLogging": diagnostic,
-              "youtubeDemo": bool(youtube_demo), "commands": [], "sourceSHA256": source_pins}
+              "youtubeDemo": bool(youtube_demo), "weatherLive": bool(weather_live),
+              "commands": [], "sourceSHA256": source_pins}
     try:
         report["clangVersion"] = subprocess.check_output(
             [str(clang), "--version"], text=True, timeout=10)
@@ -60,6 +72,7 @@ def build(output, clang, linker, library, diagnostic=False, *, sources=None,
                 "-fno-asynchronous-unwind-tables", "-fno-pic",
                 "-DOWN_HTTP_DIAGNOSTICS=" + str(int(diagnostic)),
                 "-DOWN_YOUTUBE_DEMO=" + str(int(bool(youtube_demo))),
+                *(["-DOWN_WEATHER_LIVE=1"] if weather_live else []),
                 "-c", str(source), "-o", str(obj)])
             validate_arm_command(commands[-1])
         executable = output / name
@@ -96,6 +109,8 @@ if __name__ == "__main__":
     parser.add_argument("--diagnostic", action="store_true")
     parser.add_argument("--youtube-demo", action="store_true",
                         help="Enable explicitly local YouTube catalog/media fixture")
+    parser.add_argument("--weather-live", action="store_true",
+                        help="Build the Weather-only browser mailbox gateway")
     parser.add_argument("--source", type=Path, action="append", help="Custom own C source; requires --import-symbol")
     parser.add_argument("--header", type=Path, action="append", help="Additional own header to pin")
     parser.add_argument("--import-symbol", action="append", help="Expected original Mach-O symbol, including leading underscore")
@@ -105,4 +120,4 @@ if __name__ == "__main__":
                            args.ld64.resolve(), args.libsystem.resolve(), args.diagnostic,
                            sources=args.source, expected_imports=args.import_symbol,
                            name=args.name, headers=args.header,
-                           youtube_demo=args.youtube_demo), indent=2))
+                           youtube_demo=args.youtube_demo, weather_live=args.weather_live), indent=2))

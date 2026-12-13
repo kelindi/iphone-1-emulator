@@ -85,16 +85,26 @@ int own_weather_http_response(const unsigned char*p,unsigned n,unsigned char*out
  if(length)*length=0;
  if(!out||!length||cap<256)return 0;
  unsigned off=0,body=0,size=0;if(own_weather_http_frame(p,n,&off,&body)!=1)return 0;
+#ifdef OWN_WEATHER_LIVE
+ if(!body)return 0;
+#endif
  if(body==0){unsigned a=eq(p,5,"HEAD ",0)?5:4,b=a;while(b<n&&p[b]!=' ')b++;if(own_youtube_target(p+a,b-a))return own_youtube_get_response(p,n,out,cap,length);struct http_result result;if(!own_http_response(p,n,out,cap,&result))return 0;*length=result.length;return 1;}
  unsigned split=5;while(split<off&&p[split]!=' ')split++;
  int service=target(p+5,split-5);
+#ifdef OWN_WEATHER_LIVE
+ if(service!=1)return 0;
+#endif
  /* Reserve bounded header space, then move generated XML behind exact header. */
  unsigned auth_status=0;
  int ok=service>=3?(auth_status=own_youtube_auth_response((unsigned)service-2,p+off,body,out+256,cap-256,&size),auth_status==200):service==2?own_stocks_request(p+off,body,out+256,cap-256,&size):own_weather_request(p+off,body,out+256,cap-256,&size);
  if(service>=3&&!auth_status)return 0;
- unsigned used=0;if(!append(out,cap,&used,auth_status==503?"HTTP/1.0 503 Service Unavailable\r\n":ok?"HTTP/1.0 200 OK\r\n":"HTTP/1.0 400 Bad Request\r\n"))return 0;
+ unsigned used=0;if(!append(out,cap,&used,auth_status==503||ok<0?"HTTP/1.0 503 Service Unavailable\r\n":ok?"HTTP/1.0 200 OK\r\n":"HTTP/1.0 400 Bad Request\r\n"))return 0;
+#ifdef OWN_WEATHER_LIVE
+ if(!append(out,cap,&used,"Content-Type: text/xml; charset=utf-8\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: "))return 0;
+#else
  if(!append(out,cap,&used,service>=3?"Content-Type: text/plain; charset=utf-8\r\nConnection: close\r\nCache-Control: no-store\r\nX-iPhone1-Demo: ":"Content-Type: text/xml; charset=utf-8\r\nConnection: close\r\nCache-Control: no-store\r\nX-iPhone1-Demo: "))return 0;
  if(!append(out,cap,&used,service>=3?(OWN_YOUTUBE_DEMO?"youtube-local-compatibility\r\nContent-Length: ":"youtube-auth-probe\r\nContent-Length: "):service==2?"fixed-stocks\r\nContent-Length: ":"fixed-weather\r\nContent-Length: "))return 0;
+#endif
  char digits[12];unsigned nd=0,v=size;do{digits[nd++]=(char)('0'+v%10);v/=10;}while(v);while(nd){if(used>=cap)return 0;out[used++]=(unsigned char)digits[--nd];}
  if(!append(out,cap,&used,"\r\n\r\n")||used>256||size>cap-used)return 0;
  for(unsigned i=0;i<size;i++)out[used+i]=out[256+i];

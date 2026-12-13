@@ -1,6 +1,7 @@
 /* The worker owns all guest state. Presentation never drives the guest clock. */
 importScripts('dist/emu.js', 'seed-jit.js');
 let jit;
+let liveWeather = false, weatherFetch, lastWeatherPoll = 0;
 let module, api, paused = true, started = false, scheduled = false;
 let framePointer, widthPointer, heightPointer, serialPointer, contactsPointer, audioPointer;
 const AUDIO_FRAMES = 4096;
@@ -73,6 +74,42 @@ function drainAudio(deliver = true) {
     send('audio', {rate:api.audioRate(), buffer:pcm}, [pcm]);
   }
 }
+function pollWeather(now) {
+  if (!liveWeather || weatherFetch || now - lastWeatherPoll < 100) return;
+  lastWeatherPoll = now;
+  const city = api.weatherRequest();
+  if (!city) return;
+  const controller = new AbortController();
+  weatherFetch = controller;
+  const timeout = setTimeout(() => controller.abort(), 7000);
+  (async () => {
+    let data;
+    try {
+      const response = await fetch('local-weather', {
+        method:'POST', body:String(city), credentials:'omit', redirect:'error', cache:'no-store',
+        headers:{'X-Weather-Bridge':'1'}, signal:controller.signal,
+      });
+      const length = Number(response.headers.get('Content-Length'));
+      if (response.ok && Number.isInteger(length) && length > 0 && length <= 4064) {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (bytes.length === length) data = bytes;
+      }
+    } catch {}
+    finally {
+      clearTimeout(timeout);
+      if (weatherFetch === controller) {
+        weatherFetch = null;
+        let pointer = 0;
+        try {
+          if (data) pointer = alloc(data);
+        } finally {
+          api.weatherReply(pointer, pointer ? data.length : 0);
+          if (pointer) module._free(pointer);
+        }
+      }
+    }
+  })().catch(() => {});
+}
 function tick() {
   if (paused) return;
   try {
@@ -87,6 +124,7 @@ function tick() {
     jit?.pump();
     drainAudio();
     const now = performance.now();
+    pollWeather(now);
     if (now - lastFrame >= 1000 / 60) { present(); lastFrame = now; }
     if (now - lastStats >= 1000) {
       const elapsed = (now - lastStats) / 1000;
@@ -112,7 +150,7 @@ function setPaused(value) {
 }
 // Enter SpringBoard's own lock screen through the physical Sleep/Home buttons.
 // Run before exposing input or frames, so restored apps do not flash on opening.
-async function openLocked() {
+async function openLocked(seedWeatherClock) {
   send('loading', {message:'Waking your iPhone…'});
   check(api.hostClock(1));
   const advanceUntil = async predicate => {
@@ -129,6 +167,8 @@ async function openLocked() {
       await new Promise(resolve => setTimeout(resolve, Math.max(0, Math.ceil(api.clockDelay()))));
     }
   };
+  if (seedWeatherClock && api.seedWeatherClock(Date.now() / 1000))
+    await advanceUntil(api.weatherClockDone);
   const waitTicks = async ticks => {
     const target = api.ticks() + ticks;
     await advanceUntil(() => api.ticks() >= target);
@@ -155,6 +195,7 @@ async function start(message) {
   const response = await fetch('manifest.json', {cache:'no-cache'});
   if (!response.ok) throw new Error(`Could not load phone manifest (${response.status})`);
   const manifest = await response.json();
+  liveWeather = manifest.liveWeather === true && location.hostname === '127.0.0.1';
   const downloads = [manifest.kernel, manifest.devicetree,
     ...(!message.checkpoint ? [manifest.snapshot || manifest.rootfs] : [])].flat();
   const sizes = downloads.map(path => manifest.assetBytes?.[path]);
@@ -206,7 +247,9 @@ async function start(message) {
     ['buttonState','emu_button_state',['number']], ['save','emu_save_snapshot',[]],
     ['beginCapture','emu_snapshot_begin',[]], ['advanceCapture','emu_snapshot_advance',['number']],
     ['captureData','emu_snapshot_data',[]],
-    ['size','emu_snapshot_size',[]], ['freeSave','emu_free_snapshot',[]]
+    ['size','emu_snapshot_size',[]], ['freeSave','emu_free_snapshot',[]],
+    ['weatherRequest','emu_weather_request',[]], ['weatherReply','emu_weather_reply',['number','number']],
+    ['seedWeatherClock','emu_weather_seed_clock',['number']], ['weatherClockDone','emu_weather_clock_done',[]]
   ].map(([key,name,args]) => [key, module.cwrap(name, 'number', args)]));
   framePointer = module._malloc(320 * 480 * 4);
   widthPointer = module._malloc(4); heightPointer = module._malloc(4);
@@ -215,10 +258,10 @@ async function start(message) {
   if (![framePointer,widthPointer,heightPointer,serialPointer,contactsPointer,audioPointer].every(Boolean))
     throw new Error('Not enough memory for display buffers');
   check(api.release());
-  if (snapshot) await openLocked();
+  if (snapshot) await openLocked(liveWeather && !message.checkpoint);
   drainAudio(false); // The wake sequence's own clicks happen before the page is shown.
   present(true);
-  send('ready', {id:message.id, restored:Boolean(message.checkpoint), silent:Boolean(api.buttonState(4))});
+  send('ready', {id:message.id, restored:Boolean(message.checkpoint), silent:Boolean(api.buttonState(4)), liveWeather});
   setPaused(false);
 }
 onmessage = async ({data:message}) => {
@@ -245,6 +288,7 @@ onmessage = async ({data:message}) => {
         const data = new Uint8Array(message.buffer), ptr = alloc(data);
         try { check(module.ccall('emu_load_snapshot','number',['number','number'],[ptr,data.length])); }
         finally { module._free(ptr); }
+        weatherFetch?.abort(); weatherFetch = null;
         invalidateSchedule();
         check(api.hostClock(paused ? 0 : 1));
         schedule();
