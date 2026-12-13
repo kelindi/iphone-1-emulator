@@ -1,6 +1,6 @@
-# Original Weather demo backend
+# Original Weather backend
 
-This is a deterministic, standalone backend for the original app's discovered XML protocol. **The browser phone is not connected to it yet.** These request fixtures substitute demo version strings into original format templates; they are not guest packet captures. No live weather data is fetched.
+This standalone backend answers the original app's discovered XML protocol. **The browser phone is not connected to it yet.** It uses deterministic fixtures by default and can opt in to live National Weather Service forecasts.
 
 Run from the repository root using Python 3.9 or later:
 
@@ -17,8 +17,19 @@ curl -H 'Content-Type: text/xml' --data-binary @tools/legacy_services/fixtures/f
 
 `weather.respond(bytes)` is the transport-independent entry point for a future gateway. It accepts the original `getforecastbylocationid` and `getlocationid` request shapes for Cupertino and New York, emits attribute-based forecasts with six days, and emits text-based city-search results. Unknown identifiers/searches produce empty lists; unsupported requests fail. It does not forward requests to the historical Apple hostname, store device identifiers, or supply a guest TCP/IP interface.
 
-Every response marks the fixed dataset as demo in XML and HTTP metadata. **That metadata is not a user-visible demo label.** Before product integration, the surrounding phone controls must visibly identify demo service mode. Forecast values are invented constants, not current or historical observations. Time fields use a declared minutes-since-midnight convention consistent with the original app's direct integer comparisons; this does not establish the old server's units. Icon code32 and actual day/night rendering still require the real guest gate.
+Demo responses mark the fixed dataset in XML and HTTP metadata. **That metadata is not a user-visible demo label.** Before product integration, the surrounding phone controls must visibly identify demo service mode. Demo values are invented constants. Time fields use minutes since midnight, consistent with the original app's direct integer comparisons; this does not establish the old server's units.
 
 The loopback HTTP harness bounds request size to16 KiB, city requests to16 entries and text fields to128 characters. It is an experimental fixture server, not a deployed public gateway. It has no provider credentials, accounts or persistence. Original protocol details and remaining acceptance are in [the source contract](https://github.com/kelindi/iphone-1/releases/tag/traces-archive) (`docs/traces/weather-service-contract/README.md` in the traces archive) and [service plan](../../plans/legacy-services.md).
 
-Tests verify deterministic values, query/response identity, forecast versus search structure, unsupported input, empty results and actual loopback HTTP delivery. They do **not** execute Apple's XML parser or prove forecast display, unit conversion, city editing or saved city choices. Those remain acceptance gates after guest networking and demo mode are integrated.
+Tests cover the demo and live-provider contracts, including HTTP delivery. They do **not** execute Apple's XML parser or prove native forecast display, unit conversion, city editing or persistence.
+
+## Real data with no API key
+
+```sh
+python3 -m tools.legacy_services.server --provider nws --port 8180
+curl -H 'Content-Type: text/xml' --data-binary @tools/legacy_services/fixtures/forecast-request.xml http://127.0.0.1:8180/dgw
+```
+
+This mode uses the free [NOAA National Weather Service API](https://www.weather.gov/documentation/services-web-api). It serves the current-hour **forecast**, not a station observation. It derives six calendar-day ranges from local hourly forecasts; today's range omits hours already past. Condition mappings and daylight bounds are approximate. The XML includes the source and current-hour validity time. The two default cities are supported by name or their configured ZIP (95014 and 10007); this is not a general ZIP lookup.
+
+Only the configured coordinates reach the provider. Forecasts are cached for up to five minutes within their valid hour; a fetch failure returns HTTP 503, never sample data. A browser rollout still needs a guest-to-host transport for the original app's DNS/HTTP traffic and visible attribution for the NWS data.
