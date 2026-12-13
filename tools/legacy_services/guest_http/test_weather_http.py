@@ -61,7 +61,7 @@ class Transport(unittest.TestCase):
             # Independent existing Python service, compared structurally.
             import sys
             sys.path.insert(0, str(ROOT.parents[2]))
-            from tools.legacy_services.weather import respond
+            from web.weather_backend.weather import respond
             self.assertEqual(ET.tostring(ET.fromstring(xml)), ET.tostring(ET.fromstring(respond(body))))
 
     def test_framing_ambiguity_and_wrong_route(self):

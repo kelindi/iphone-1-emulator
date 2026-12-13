@@ -20,7 +20,9 @@ jobs:
           python3 -m unittest discover -s tools/firmware -p test_rootfs_work_permissions.py -v
           python3 -m unittest discover -s tools/legacy_services/guest_http -p test_install.py -v
       - name: Verify original Weather backend
-        run: python3 -m unittest discover -s tools/legacy_services -p 'test_*.py' -v
+        run: |
+          python3 -m unittest discover -s tools/legacy_services -p 'test_*.py' -v
+          PYTHONPATH=web python3 -m unittest discover -s web/tests -p test_weather_route.py -v
       - name: Build native emulator
         run: |
           cmake -S . -B build

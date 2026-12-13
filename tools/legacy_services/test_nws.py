@@ -7,10 +7,11 @@ import threading
 import unittest
 from xml.etree import ElementTree as ET
 
-from tools.legacy_services.nws import NWS
 from tools.legacy_services.browser import BrowserWeatherServer
 from tools.legacy_services.server import WeatherServer
-from tools.legacy_services.weather import CITIES, ForecastUnavailable, respond
+from web.weather_backend.nws import NWS
+from web.weather_backend.relay import WEATHER_PATH
+from web.weather_backend.weather import CITIES, ForecastUnavailable, respond
 
 FIXTURES = Path(__file__).with_name("fixtures")
 FORECAST = (FIXTURES / "forecast-request.xml").read_bytes()
@@ -75,10 +76,10 @@ class NWSContract(unittest.TestCase):
                     self.assertEqual(manifest.status, 200)
                     self.assertIn(b'"liveWeather": true', manifest.read())
                     for path, body, extra, expected in (
-                        ("/local-weather", b"4", {"Origin": "https://other.example"}, 403),
-                        ("/local-weather", b"4", {"Host": "other.example"}, 403),
-                        ("/local-weather", b"0", {}, 400),
-                        ("/local-weather", FORECAST, {}, 400),
+                        (WEATHER_PATH, b"4", {"Origin": "https://other.example"}, 403),
+                        (WEATHER_PATH, b"4", {"Host": "other.example"}, 403),
+                        (WEATHER_PATH, b"0", {}, 400),
+                        (WEATHER_PATH, FORECAST, {}, 400),
                         ("/dgw", b"1", {}, 404),
                     ):
                         connection.request("POST", path, body, {**headers, **extra})
@@ -86,7 +87,7 @@ class NWSContract(unittest.TestCase):
                         self.assertEqual(response.status, expected)
                         response.read()
                     self.assertEqual(self.upstream.paths, [])
-                    connection.request("POST", "/local-weather", b"4", headers)
+                    connection.request("POST", WEATHER_PATH, b"4", headers)
                     response = connection.getresponse()
                     self.assertEqual(response.status, 200)
                     root = ET.fromstring(response.read())
@@ -95,7 +96,7 @@ class NWSContract(unittest.TestCase):
                                      ["New York", "Cupertino"])
                     self.upstream.now += timedelta(minutes=6)
                     self.upstream.failure = True
-                    connection.request("POST", "/local-weather", b"1", headers)
+                    connection.request("POST", WEATHER_PATH, b"1", headers)
                     response = connection.getresponse()
                     self.assertEqual(response.status, 503)
                     self.assertEqual(response.read(), b"")

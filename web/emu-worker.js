@@ -74,6 +74,28 @@ function drainAudio(deliver = true) {
     send('audio', {rate:api.audioRate(), buffer:pcm}, [pcm]);
   }
 }
+async function readWeatherResponse(response) {
+  const limit = 4064;
+  if (!response.ok || !response.headers.get('Content-Type')?.startsWith('text/xml') ||
+      Number(response.headers.get('Content-Length')) > limit || !response.body) {
+    await response.body?.cancel();
+    return;
+  }
+  const bytes = new Uint8Array(limit);
+  const reader = response.body.getReader();
+  let size = 0;
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) return size ? bytes.subarray(0, size) : undefined;
+      if (size + value.length > limit) { await reader.cancel(); return; }
+      bytes.set(value, size);
+      size += value.length;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
 function pollWeather(now) {
   if (!liveWeather || weatherFetch || now - lastWeatherPoll < 100) return;
   lastWeatherPoll = now;
@@ -85,15 +107,11 @@ function pollWeather(now) {
   (async () => {
     let data;
     try {
-      const response = await fetch('local-weather', {
+      const response = await fetch('/api/weather', {
         method:'POST', body:String(city), credentials:'omit', redirect:'error', cache:'no-store',
         headers:{'X-Weather-Bridge':'1'}, signal:controller.signal,
       });
-      const length = Number(response.headers.get('Content-Length'));
-      if (response.ok && Number.isInteger(length) && length > 0 && length <= 4064) {
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        if (bytes.length === length) data = bytes;
-      }
+      data = await readWeatherResponse(response);
     } catch {}
     finally {
       clearTimeout(timeout);
@@ -195,7 +213,8 @@ async function start(message) {
   const response = await fetch('manifest.json', {cache:'no-cache'});
   if (!response.ok) throw new Error(`Could not load phone manifest (${response.status})`);
   const manifest = await response.json();
-  liveWeather = manifest.liveWeather === true && location.hostname === '127.0.0.1';
+  liveWeather = manifest.liveWeather === true &&
+    (location.protocol === 'https:' || location.hostname === '127.0.0.1');
   const downloads = [manifest.kernel, manifest.devicetree,
     ...(!message.checkpoint ? [manifest.snapshot || manifest.rootfs] : [])].flat();
   const sizes = downloads.map(path => manifest.assetBytes?.[path]);

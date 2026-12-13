@@ -3,8 +3,8 @@ import argparse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlsplit
 
-from .nws import NWS
-from .weather import DATASET, MAX_REQUEST_BYTES, ForecastUnavailable, RequestError, respond
+from web.weather_backend.nws import NWS
+from web.weather_backend.weather import DATASET, MAX_REQUEST_BYTES, ForecastUnavailable, RequestError, respond
 
 
 class WeatherServer(HTTPServer):

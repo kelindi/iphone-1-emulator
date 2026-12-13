@@ -6,7 +6,7 @@ import unittest
 from xml.etree import ElementTree as ET
 
 from tools.legacy_services.server import WeatherServer
-from tools.legacy_services.weather import MAX_REQUEST_BYTES, RequestError, respond
+from web.weather_backend.weather import MAX_REQUEST_BYTES, RequestError, respond
 
 FIXTURES = Path(__file__).with_name("fixtures")
 FORECAST = (FIXTURES / "forecast-request.xml").read_bytes()
