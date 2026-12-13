@@ -8,8 +8,8 @@ from xml.etree import ElementTree as ET
 import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-sys.path.insert(0, str(HERE.parent))
-import weather
+sys.path.insert(0, str(ROOT))
+from web.weather_backend import weather
 
 class WeatherRequestTests(unittest.TestCase):
     @classmethod
